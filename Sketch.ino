@@ -1,0 +1,512 @@
+#include <Arduboy2.h>
+#include <ArduboyTones.h>
+#include <EEPROM.h>
+#include "image.h"
+
+Arduboy2 arduboy;
+ArduboyTones sound(arduboy.audio.enabled);
+
+// ==========================================
+// GLOBAL VARIABLES & STRUCTS
+// ==========================================
+
+enum GameState { STATE_MENU, STATE_GAME, STATE_SCORES, STATE_SETTINGS, STATE_HELP };
+GameState gameState = STATE_MENU;
+
+int8_t menuSelection = 0;     
+int8_t settingsSelection = 0; 
+int8_t helpPage = 0; 
+bool musicOn = true;
+bool soundOn = true;
+bool showResetMessage = false;
+
+#define NUM_SCORES 5
+uint16_t highScores[NUM_SCORES]; 
+#define EEPROM_START EEPROM_STORAGE_SPACE_START 
+#define EEPROM_MUSIC (EEPROM_START + 10) 
+#define EEPROM_SOUND (EEPROM_START + 11) 
+
+uint16_t currentScore = 0;
+float levelProgress = 0;
+uint8_t currentPhase = 1;
+float scrollSpeed = 0.5;
+
+// --- AUDIO & MUSIC VARIABLES ---
+uint8_t musicIndex = 0;
+// Slow, somber frequencies for each stage (Note, Rest, Note, Rest format)
+const uint16_t stage1Notes[] = { 165, 0, 196, 0, 165, 0, 147, 0 }; // E3, G3
+const uint16_t stage2Notes[] = { 147, 0, 175, 0, 147, 0, 131, 0 }; // D3, F3
+const uint16_t stage3Notes[] = { 131, 0, 156, 0, 131, 0, 110, 0 }; // C3, Eb3 (Dissonant)
+
+// --- VISUAL EFFECTS ---
+int8_t screenShake = 0;
+int8_t jumpTimer = 0;
+float jumpX = 0;
+float jumpY = 0;
+
+// --- SPRITES ---
+const uint8_t PROGMEM playerSprite[] = { 0x18, 0x3C, 0x7E, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C };
+const uint8_t PROGMEM birdSprite[] = { 0x18, 0x04, 0x02, 0x01, 0x01, 0x02, 0x04, 0x18 };
+const uint8_t PROGMEM planeSprite[] = { 0x00, 0x40, 0x60, 0x70, 0x7C, 0x7F, 0x7F, 0x7F, 0x7F, 0x3F, 0x1F, 0x0F, 0x07, 0x03, 0x01, 0x00 };
+
+const uint8_t PROGMEM heartSprite[] = { 0x1C, 0x3E, 0x7E, 0xFC, 0xFC, 0x7E, 0x3E, 0x1C }; 
+const uint8_t PROGMEM jumpPowerSprite[] = { 0x3C, 0x42, 0x99, 0x99, 0x99, 0x99, 0x42, 0x3C }; 
+const uint8_t PROGMEM pausePowerSprite[] = { 0x3C, 0x42, 0x66, 0x66, 0x66, 0x66, 0x42, 0x3C }; 
+const uint8_t PROGMEM barrierPowerSprite[] = { 0x00, 0x7E, 0x42, 0x42, 0x42, 0x42, 0x7E, 0x00 }; 
+
+;// --- PLAYER ---
+struct Player {
+  float x, y;
+  float previousY;
+  float yVelocity;
+  bool isPlummeting;
+  float energy;
+  int maxEnergy;
+  int lives;
+  bool hasSlowdown;
+  bool hasBarrier;
+  int respawnTimer;
+};
+Player player;
+
+// --- PLATFORMS & ENTITIES ---
+#define NUM_PLATFORMS 7
+#define TYPE_SOFT 0
+#define TYPE_HARD 1
+#define TYPE_SMOG 2
+struct Platform { float x, y; uint8_t width, type; bool active; };
+Platform platforms[NUM_PLATFORMS];
+
+#define NUM_HAZARDS 3
+#define TYPE_BIRD 0
+#define TYPE_PLANE 1
+struct Hazard { float x, y, speed; uint8_t type; bool active; };
+Hazard hazards[NUM_HAZARDS];
+
+struct PowerUp { float x, y; uint8_t type; bool active; };
+PowerUp powerUp;
+
+#define NUM_BG_CLOUDS 6
+struct BgCloud { float x, y, speed; uint8_t width; };
+BgCloud bgClouds[NUM_BG_CLOUDS];
+
+// ==========================================
+// SETUP & FORWARD DECLARATIONS
+// ==========================================
+void loadData(); void saveScore(uint16_t newScore); void resetData();
+
+void setup() {
+  arduboy.begin();
+  arduboy.setFrameRate(60);
+  arduboy.initRandomSeed();
+  arduboy.audio.begin(); // Initialize audio hardware
+
+  for (int i = 0; i < NUM_BG_CLOUDS; i++) {
+    bgClouds[i].x = random(40, 110); bgClouds[i].y = random(0, 64);
+    bgClouds[i].speed = random(1, 5) / 10.0; bgClouds[i].width = random(12, 28);
+  }
+  loadData();
+}
+
+// ==========================================
+// AUDIO SYSTEM
+// ==========================================
+void playSound(int effectId) {
+  if (!soundOn) return;
+  // 1=Jump, 2=Smash, 3=Powerup, 4=Die, 5=Bounce
+  if (effectId == 1) sound.tone(800, 50); 
+  else if (effectId == 2) sound.tone(150, 100); 
+  else if (effectId == 3) sound.tone(1200, 150); 
+  else if (effectId == 4) sound.tone(100, 500); 
+  else if (effectId == 5) sound.tone(300, 150); 
+}
+
+void updateMusic() {
+  if (!musicOn) return;
+  
+  // Every 60 frames (1 second), play the next note in the somber sequence
+  if (arduboy.everyXFrames(60)) {
+    if (!sound.playing()) { // Don't interrupt sound effects!
+      uint16_t freq = 0;
+      if (currentPhase == 1) freq = stage1Notes[musicIndex];
+      else if (currentPhase == 2) freq = stage2Notes[musicIndex];
+      else freq = stage3Notes[musicIndex];
+      
+      if (freq > 0) sound.tone(freq, 800); // Play a long, echoing note
+    }
+    musicIndex++;
+    if (musicIndex >= 8) musicIndex = 0; // Loop the sequence
+  }
+}
+
+// ==========================================
+// GAMEPLAY LOGIC
+// ==========================================
+void initGame() {
+  player.x = 60; player.y = 32; player.yVelocity = 0; player.isPlummeting = false; 
+  player.energy = 2.0; player.maxEnergy = 2; player.lives = 0; player.hasSlowdown = false; player.hasBarrier = false; player.respawnTimer = 0;
+  powerUp.active = false; currentScore = 0; levelProgress = 0; currentPhase = 1; scrollSpeed = 0.5;
+  musicIndex = 0; // Reset music track
+
+  for (int i = 0; i < NUM_PLATFORMS; i++) {
+    if (i == 0) { platforms[i].x = 50; platforms[i].y = 56; platforms[i].width = 28; } 
+    else { platforms[i].x = random(10, 100); platforms[i].y = 10 + (i * 12); platforms[i].width = random(20, 36); }
+    platforms[i].type = TYPE_SOFT; platforms[i].active = true;
+  }
+  for (int i = 0; i < NUM_HAZARDS; i++) hazards[i].active = false;
+  gameState = STATE_GAME;      
+}
+
+void gameOver() { saveScore(currentScore); gameState = STATE_MENU; }
+
+void playerDie() {
+  playSound(4); // Hurt/Die sound
+  if (player.lives > 0) {
+    player.lives--; player.respawnTimer = 90; player.y = 32; player.yVelocity = 0; player.isPlummeting = false; player.energy = player.maxEnergy; 
+    for(int i=0; i<NUM_HAZARDS; i++) hazards[i].active = false;
+    platforms[0].active = true; platforms[0].type = TYPE_SOFT; platforms[0].x = player.x - 10; platforms[0].y = player.y + 16; platforms[0].width = 28;
+    screenShake = 15;
+  } else gameOver();
+}
+
+void spawnPlatform(int index) {
+  platforms[index].y = 64 + random(0, 10); platforms[index].x = random(6, 96); platforms[index].width = random(16, 32); platforms[index].active = true;
+  int randVal = random(0, 100);
+  if (currentPhase == 1) platforms[index].type = (randVal < 80) ? TYPE_SOFT : TYPE_HARD;
+  else if (currentPhase == 2) platforms[index].type = (randVal < 40) ? TYPE_SOFT : TYPE_HARD;
+  else platforms[index].type = (randVal < 15) ? TYPE_SOFT : (randVal < 30) ? TYPE_HARD : TYPE_SMOG;
+}
+
+void spawnHazard(int index) {
+  hazards[index].y = 64 + random(0, 30); hazards[index].active = true;
+  if (currentPhase == 3 && random(0, 100) > 60) { hazards[index].type = TYPE_PLANE; hazards[index].speed = 1.5; } 
+  else { hazards[index].type = TYPE_BIRD; hazards[index].speed = 1.0; }
+  if (random(0, 2) == 0) hazards[index].x = 0; else { hazards[index].x = 128; hazards[index].speed = -hazards[index].speed; }
+}
+
+void updateLevel() {
+  if (player.respawnTimer > 0) return; 
+  float currentScrollSpeed = scrollSpeed;
+  if (player.hasSlowdown && player.y < 24) currentScrollSpeed *= 0.25; 
+  levelProgress += currentScrollSpeed;
+  if (arduboy.everyXFrames(10)) currentScore++;
+  if (levelProgress > 1000 && currentPhase == 1) { currentPhase = 2; scrollSpeed = 0.8; musicIndex = 0; } 
+  else if (levelProgress > 2000 && currentPhase == 2) { currentPhase = 3; scrollSpeed = 1.2; musicIndex = 0; }
+}
+
+void updateEntities() {
+  if (screenShake > 0) screenShake--;
+  if (jumpTimer > 0) jumpTimer--;
+  if (player.respawnTimer > 0) { player.respawnTimer--; return; } 
+
+  float currentScrollSpeed = scrollSpeed;
+  if (player.hasSlowdown && player.y < 24) currentScrollSpeed *= 0.25;
+  player.previousY = player.y; 
+  
+  for (int i = 0; i < NUM_PLATFORMS; i++) {
+    if (!platforms[i].active) continue;
+    platforms[i].y -= currentScrollSpeed;
+    if (platforms[i].y < -10) spawnPlatform(i);
+  }
+
+  if (currentPhase > 1) {
+    for (int i = 0; i < NUM_HAZARDS; i++) {
+      if (!hazards[i].active) { if (random(0, 100) < 2) spawnHazard(i); continue; }
+      hazards[i].y -= currentScrollSpeed; hazards[i].x += hazards[i].speed;
+      if (hazards[i].y < -20 || hazards[i].x < -20 || hazards[i].x > 140) hazards[i].active = false;
+    }
+  }
+
+  if (!powerUp.active && random(0, 250) == 0) { 
+    powerUp.active = true; powerUp.y = 70; powerUp.x = random(10, 110); powerUp.type = random(0, 4); 
+  }
+
+  if (powerUp.active) {
+    powerUp.y -= currentScrollSpeed;
+    if (powerUp.y < -10) powerUp.active = false;
+    if (player.x + 8 > powerUp.x && player.x < powerUp.x + 8 && player.y + 8 > powerUp.y && player.y < powerUp.y + 8) {
+      powerUp.active = false;
+      playSound(3); // Powerup Sound!
+      if (powerUp.type == 0) { player.maxEnergy++; player.energy = player.maxEnergy; } 
+      else if (powerUp.type == 1) player.lives++;
+      else if (powerUp.type == 2) player.hasSlowdown = true;
+      else if (powerUp.type == 3) player.hasBarrier = true;
+      currentScore += 25; 
+    }
+  }
+}
+
+void updatePlayerPhysics() {
+  if (player.respawnTimer > 0) return; 
+
+  float currentScrollSpeed = scrollSpeed;
+  if (player.hasSlowdown && player.y < 24) currentScrollSpeed *= 0.25;
+
+  player.energy += 0.015;
+  if (player.energy > player.maxEnergy) player.energy = player.maxEnergy;
+
+  if (arduboy.pressed(LEFT_BUTTON) && player.x > 6) player.x -= 1.5; 
+  if (arduboy.pressed(RIGHT_BUTTON) && player.x < 120) player.x += 1.5;
+
+  if (arduboy.justPressed(A_BUTTON) && player.energy >= 1.0) {
+    player.energy -= 1.0; player.yVelocity = -2.5; jumpTimer = 8; jumpX = player.x; jumpY = player.y + 8; 
+    playSound(1); // Jump Sound!
+  }
+
+  if (arduboy.justPressed(B_BUTTON) && player.energy >= 1.0 && !player.isPlummeting) {
+    player.energy -= 1.0; player.isPlummeting = true;
+  }
+  if (arduboy.pressed(B_BUTTON) && player.isPlummeting) player.yVelocity = 3.5;  
+  else player.isPlummeting = false;
+
+  if (!player.isPlummeting) { player.yVelocity += 0.15; if (player.yVelocity > 2.0) player.yVelocity = 2.0; }
+  player.y += player.yVelocity;
+
+  // --- NEW: Track if the player is standing on a platform ---
+  bool grounded = false; 
+
+  for (int i = 0; i < NUM_PLATFORMS; i++) {
+    if (!platforms[i].active) continue;
+    if (player.x + 6 > platforms[i].x && player.x + 2 < platforms[i].x + platforms[i].width) {
+      if (player.yVelocity >= 0 && player.previousY + 8 <= platforms[i].y + 2 && player.y + 8 >= platforms[i].y) {
+        if (platforms[i].type == TYPE_SOFT && player.isPlummeting) { 
+          platforms[i].active = false; currentScore += 10; screenShake = 6; 
+          playSound(2); // Smash Sound!
+        } 
+        else { 
+          player.y = platforms[i].y - 8; player.yVelocity = 0; player.y -= currentScrollSpeed; 
+          grounded = true; // Player is safely resting on a platform
+        }
+      }
+    }
+  }
+
+  // --- NEW: Combat Hazard Collision ---
+  for (int i = 0; i < NUM_HAZARDS; i++) {
+    if (!hazards[i].active) continue;
+    int hW = (hazards[i].type == TYPE_BIRD) ? 8 : 16; 
+    
+    if (player.x + 7 > hazards[i].x && player.x + 1 < hazards[i].x + hW && player.y + 7 > hazards[i].y && player.y + 1 < hazards[i].y + 8) {
+      
+      if (player.isPlummeting) {
+        // You stomped the enemy!
+        hazards[i].active = false;
+        currentScore += 10;
+        screenShake = 8;
+        playSound(2); // Use the heavy smash sound
+        
+        // Give the player a satisfying little bounce up so they don't fall into the abyss
+        player.yVelocity = -2.5; 
+        player.isPlummeting = false; 
+      } else {
+        // You hit them normally
+        playerDie(); 
+      }
+    }
+  }
+
+  // --- NEW: Updated Top Screen Death ---
+  // Only die if crushed by the ceiling while standing on a cloud, or if knocked WAY off screen by a glitch
+  if ((player.y < -8 && grounded) || player.y < -150) playerDie(); 
+  
+  if (player.y > 56) {
+    if (player.hasBarrier) { 
+      player.hasBarrier = false; player.yVelocity = -6.0; screenShake = 10; 
+      playSound(5); // Bounce Sound!
+    } 
+    else if (player.y > 64) playerDie(); 
+  }
+}
+
+// ==========================================
+// HELP SCREEN LOGIC
+// ==========================================
+void updateHelp() {
+  if (arduboy.justPressed(RIGHT_BUTTON) && helpPage < 3) helpPage++;
+  if (arduboy.justPressed(LEFT_BUTTON) && helpPage > 0) helpPage--;
+  if (arduboy.justPressed(B_BUTTON)) { gameState = STATE_MENU; helpPage = 0; }
+}
+
+void drawHelp() {
+  arduboy.fillRect(0, 0, 128, 64, BLACK); 
+  arduboy.setCursor(0, 0);
+  if (helpPage == 0) arduboy.print(F("HELP: Controls"));
+  if (helpPage == 1) arduboy.print(F("HELP: Clouds"));
+  if (helpPage == 2) arduboy.print(F("HELP: Enemies"));
+  if (helpPage == 3) arduboy.print(F("HELP: Powerups"));
+
+  if (helpPage == 0) {
+    arduboy.setCursor(0, 16); arduboy.print(F("< > : Move Left/Right"));
+    arduboy.setCursor(0, 28); arduboy.print(F(" A  : Hop (-1 Energy)"));
+    arduboy.setCursor(0, 40); arduboy.print(F(" B  : Hold to Plummet"));
+    arduboy.setCursor(0, 52); arduboy.print(F("      (Breaks soft)"));
+  } else if (helpPage == 1) {
+    arduboy.drawRoundRect(0, 16, 20, 8, 2, WHITE); arduboy.setCursor(24, 16); arduboy.print(F("Soft (Breakable)"));
+    arduboy.fillRoundRect(0, 30, 20, 8, 2, WHITE); arduboy.setCursor(24, 30); arduboy.print(F("Hard (Safe)"));
+    arduboy.fillRect(0, 44, 20, 8, WHITE); arduboy.setCursor(24, 44); arduboy.print(F("Smog (Phase 3+)"));
+  } else if (helpPage == 2) {
+    arduboy.drawBitmap(6, 16, birdSprite, 8, 8, WHITE); arduboy.setCursor(24, 16); arduboy.print(F("Bird (Dodge!)"));
+    arduboy.drawBitmap(2, 32, planeSprite, 16, 8, WHITE); arduboy.setCursor(24, 32); arduboy.print(F("Plane (Fast!)"));
+    arduboy.setCursor(0, 48); arduboy.print(F("Touching = Instant KO"));
+  } else if (helpPage == 3) {
+    arduboy.drawBitmap(0, 14, jumpPowerSprite, 8, 8, WHITE); arduboy.setCursor(12, 14); arduboy.print(F("+ Max Energy"));
+    arduboy.drawBitmap(0, 26, heartSprite, 8, 8, WHITE); arduboy.setCursor(12, 26); arduboy.print(F("+ 1 Extra Life"));
+    arduboy.drawBitmap(0, 38, pausePowerSprite, 8, 8, WHITE); arduboy.setCursor(12, 38); arduboy.print(F("Top Screen Slowdown"));
+    arduboy.drawBitmap(0, 50, barrierPowerSprite, 8, 8, WHITE); arduboy.setCursor(12, 50); arduboy.print(F("Bottom Floor Bounce"));
+  }
+  arduboy.setCursor(102, 0); arduboy.print(helpPage + 1); arduboy.print(F("/4"));
+  arduboy.setCursor(72, 56); arduboy.print(F("[B] Back"));
+}
+
+// ==========================================
+// DRAWING GAME LOGIC
+// ==========================================
+void drawGame() {
+  arduboy.drawRect(0, 0, 4, 64);
+  float maxP = 3000.0; float dP = levelProgress > maxP ? maxP : levelProgress;
+  arduboy.fillRect(0, 0, 4, (dP / maxP) * 64);
+  arduboy.drawLine(4, 21, 6, 21, WHITE); arduboy.drawLine(4, 42, 6, 42, WHITE);
+
+  arduboy.setCursor(100, 2); arduboy.print(currentScore);
+
+  for(int i = 0; i < player.maxEnergy; i++) {
+    if (player.energy >= i + 1.0) arduboy.fillCircle(10 + i * 6, 4, 2, WHITE);
+    else arduboy.drawCircle(10 + i * 6, 4, 2, WHITE);
+  }
+
+  for(int i = 0; i < player.lives; i++) arduboy.drawBitmap(10 + i * 10, 10, heartSprite, 8, 8, WHITE);
+  if (player.hasSlowdown) arduboy.drawBitmap(88, 2, pausePowerSprite, 8, 8, WHITE);
+  if (player.hasBarrier) { for (int i = 0; i < 128; i += 4) arduboy.drawLine(i, 63, i+2, 63, WHITE); }
+
+  if (player.respawnTimer > 0) {
+    if ((player.respawnTimer / 10) % 2 == 0) arduboy.setCursor(40, 30), arduboy.print(F("RESPAWN!"));
+    return; 
+  }
+
+  int sX = 0, sY = 0;
+  if (screenShake > 0) { sX = random(-screenShake, screenShake + 1); sY = random(-screenShake, screenShake + 1); }
+
+  for (int i = 0; i < NUM_PLATFORMS; i++) {
+    if (!platforms[i].active) continue;
+    if (platforms[i].type == TYPE_SOFT) arduboy.drawRoundRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 4, 2, WHITE);
+    else if (platforms[i].type == TYPE_HARD) arduboy.fillRoundRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 6, 2, WHITE);
+    else if (platforms[i].type == TYPE_SMOG) arduboy.fillRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 8, WHITE);
+  }
+
+  for (int i = 0; i < NUM_HAZARDS; i++) {
+    if (!hazards[i].active) continue;
+    if (hazards[i].type == TYPE_BIRD) arduboy.drawBitmap((int)hazards[i].x + sX, (int)hazards[i].y + sY, birdSprite, 8, 8, WHITE);
+    else arduboy.drawBitmap((int)hazards[i].x + sX, (int)hazards[i].y + sY, planeSprite, 16, 8, WHITE);
+  }
+
+  if (powerUp.active) {
+    uint8_t const *sprite = (powerUp.type == 0) ? jumpPowerSprite : (powerUp.type == 1) ? heartSprite : (powerUp.type == 2) ? pausePowerSprite : barrierPowerSprite;
+    arduboy.drawBitmap((int)powerUp.x + sX, (int)powerUp.y + sY, sprite, 8, 8, WHITE);
+  }
+
+  if (player.isPlummeting) {
+    arduboy.drawLine(player.x+2+sX, player.y-2+sY, player.x+2+sX, player.y-2-random(4,12)+sY);
+    arduboy.drawLine(player.x+5+sX, player.y-2+sY, player.x+5+sX, player.y-2-random(4,12)+sY);
+  }
+
+  if (jumpTimer > 0) {
+    int drop = 8 - jumpTimer;
+    arduboy.drawLine(jumpX+2+sX, jumpY+drop+sY, jumpX+2+sX, jumpY+drop+3+sY);
+    arduboy.drawLine(jumpX+5+sX, jumpY+drop+sY, jumpX+5+sX, jumpY+drop+3+sY);
+  }
+
+  arduboy.drawBitmap((int)player.x + sX, (int)player.y + sY, playerSprite, 8, 8, WHITE);
+}
+
+// ==========================================
+// MAIN LOOP & DATA
+// ==========================================
+void loop() {
+  if (!arduboy.nextFrame()) return;
+  arduboy.pollButtons(); arduboy.clear();
+
+  if (gameState == STATE_MENU || gameState == STATE_SETTINGS || gameState == STATE_HELP) {
+    for (int i = 0; i < NUM_BG_CLOUDS; i++) {
+      bgClouds[i].y -= bgClouds[i].speed;
+      if (bgClouds[i].y < -10) { bgClouds[i].y = 64; bgClouds[i].x = random(40, 110); bgClouds[i].speed = random(1, 5) / 10.0; bgClouds[i].width = random(12, 28); }
+      arduboy.drawRoundRect(bgClouds[i].x, bgClouds[i].y, bgClouds[i].width, 8, 3, WHITE);
+    }
+  }
+
+  if (gameState == STATE_MENU) {
+    if (arduboy.justPressed(UP_BUTTON) && menuSelection > 0) menuSelection--;
+    if (arduboy.justPressed(DOWN_BUTTON) && menuSelection < 3) menuSelection++;
+    if (arduboy.justPressed(A_BUTTON)) { 
+      if (menuSelection == 0) initGame(); 
+      if (menuSelection == 1) gameState = STATE_SCORES; 
+      if (menuSelection == 2) gameState = STATE_SETTINGS; 
+      if (menuSelection == 3) gameState = STATE_HELP; 
+    }
+    
+    arduboy.fillRect(0, 0, 40, 64, BLACK); 
+    arduboy.setCursor(12, 8);  arduboy.print(F("Start")); 
+    arduboy.setCursor(12, 22); arduboy.print(F("Score")); 
+    arduboy.setCursor(12, 36); arduboy.print(F("Sett"));
+    arduboy.setCursor(12, 50); arduboy.print(F("Help"));
+    arduboy.setCursor(2, 8 + (menuSelection * 14)); arduboy.print(F(">"));
+    
+    Sprites::drawExternalMask(60, 4, downdraft, downdraftMask, 0, 0);
+  } 
+  else if (gameState == STATE_SCORES) {
+    arduboy.setCursor(0, 0); arduboy.print(F("TOP SCORES"));
+    for (int i = 0; i < NUM_SCORES; i++) { arduboy.setCursor(0, 16 + (i * 8)); arduboy.print(i + 1); arduboy.print(F(". ")); arduboy.print(highScores[i]); }
+    arduboy.setCursor(72, 54); arduboy.print(F("[B] Back"));
+    if (arduboy.justPressed(B_BUTTON)) gameState = STATE_MENU;
+  } 
+  else if (gameState == STATE_SETTINGS) {
+    if (arduboy.justPressed(UP_BUTTON) && settingsSelection > 0) settingsSelection--;
+    if (arduboy.justPressed(DOWN_BUTTON) && settingsSelection < 2) settingsSelection++;
+    if (arduboy.justPressed(A_BUTTON) || arduboy.justPressed(LEFT_BUTTON) || arduboy.justPressed(RIGHT_BUTTON)) {
+      showResetMessage = false; 
+      if (settingsSelection == 0) { musicOn = !musicOn; EEPROM.put(EEPROM_MUSIC, musicOn); }
+      if (settingsSelection == 1) { soundOn = !soundOn; EEPROM.put(EEPROM_SOUND, soundOn); }
+      if (settingsSelection == 2) resetData();
+      
+      // Hardware mute sync
+      if (!musicOn && !soundOn) arduboy.audio.off();
+      else arduboy.audio.on();
+    }
+    if (arduboy.justPressed(B_BUTTON)) { showResetMessage = false; gameState = STATE_MENU; }
+    
+    arduboy.fillRect(0, 0, 80, 64, BLACK); arduboy.setCursor(0, 0); arduboy.print(F("SETTINGS"));
+    arduboy.setCursor(12, 16); arduboy.print(F("Music: ")); arduboy.print(musicOn ? F("ON") : F("OFF")); 
+    arduboy.setCursor(12, 32); arduboy.print(F("Sound: ")); arduboy.print(soundOn ? F("ON") : F("OFF"));
+    arduboy.setCursor(12, 48); arduboy.print(showResetMessage && settingsSelection == 2 ? F("Data Wiped!") : F("Reset Data"));
+    arduboy.setCursor(2, 16 + (settingsSelection * 16)); arduboy.print(F(">")); arduboy.setCursor(72, 54); arduboy.print(F("[B] Back"));
+  }
+  else if (gameState == STATE_HELP) {
+    updateHelp(); drawHelp();
+  }
+  else if (gameState == STATE_GAME) {
+    updateMusic(); // Call the music engine!
+    updateLevel(); updateEntities(); updatePlayerPhysics(); drawGame();
+  }
+  arduboy.display();
+}
+
+void loadData() {
+  for (int i = 0; i < NUM_SCORES; i++) { EEPROM.get(EEPROM_START + (i * sizeof(uint16_t)), highScores[i]); if (highScores[i] == 0xFFFF) highScores[i] = 0; }
+  EEPROM.get(EEPROM_MUSIC, musicOn); EEPROM.get(EEPROM_SOUND, soundOn);
+  if (EEPROM.read(EEPROM_MUSIC) == 255) musicOn = true; if (EEPROM.read(EEPROM_SOUND) == 255) soundOn = true;
+  if (musicOn || soundOn) arduboy.audio.on(); else arduboy.audio.off();
+}
+void saveScore(uint16_t newScore) {
+  for (int i = 0; i < NUM_SCORES; i++) {
+    if (newScore > highScores[i]) {
+      for (int j = NUM_SCORES - 1; j > i; j--) highScores[j] = highScores[j - 1];
+      highScores[i] = newScore; break; 
+    }
+  }
+  for (int i = 0; i < NUM_SCORES; i++) EEPROM.put(EEPROM_START + (i * sizeof(uint16_t)), highScores[i]);
+}
+void resetData() {
+  for (int i = 0; i < NUM_SCORES; i++) highScores[i] = 0;
+  musicOn = soundOn = true; arduboy.audio.on();
+  for (int i = 0; i < NUM_SCORES; i++) EEPROM.put(EEPROM_START + (i * sizeof(uint16_t)), highScores[i]);
+  EEPROM.put(EEPROM_MUSIC, musicOn); EEPROM.put(EEPROM_SOUND, soundOn); showResetMessage = true; 
+}
