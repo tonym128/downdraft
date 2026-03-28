@@ -146,7 +146,7 @@ void updateMusic() {
 void initGame() {
   player.x = 60; player.y = -20; player.yVelocity = 0; player.isPlummeting = false; 
   player.energy = 2.0; player.maxEnergy = 2; player.lives = 0; player.hasSlowdown = false; player.hasBarrier = false; player.respawnTimer = 0;
-  player.isGrounded = false; player.currentFrame = 2; // Falling frame
+  player.isGrounded = false; player.currentFrame = 6; // Falling frame
   powerUp.active = false; currentScore = 0; levelProgress = 0; currentPhase = 1; scrollSpeed = 0.5;
   musicIndex = 0; // Reset music track
   introTimer = 90; // 1.5 second intro
@@ -188,8 +188,8 @@ void updateIntro() {
     player.y = platforms[0].y - 8;
   }
   
-  if (player.isGrounded) player.currentFrame = 1; // Squashed
-  else player.currentFrame = 2; // Falling
+  if (player.isGrounded) player.currentFrame = 3; // Squashed
+  else player.currentFrame = 6; // Falling
 
   if (introTimer > 0) introTimer--;
   else gameState = STATE_GAME;
@@ -349,15 +349,22 @@ void updatePlayerPhysics() {
   }
 
   // Update animation frame
+  uint8_t baseFrame = 0;
   if (player.isGrounded) {
-    player.currentFrame = 1; // Squashed
+    baseFrame = 3; // Squashed
   } else if (player.isPlummeting || player.yVelocity > 0.5) {
-    player.currentFrame = 2; // Falling
+    baseFrame = 6; // Falling
   } else if (player.yVelocity < -0.5) {
-    player.currentFrame = 3; // Jumping
+    baseFrame = 9; // Jumping
   } else {
-    player.currentFrame = 0; // Neutral
+    baseFrame = 0; // Neutral
   }
+
+  uint8_t moveOffset = 0;
+  if (arduboy.pressed(LEFT_BUTTON)) moveOffset = 1;
+  else if (arduboy.pressed(RIGHT_BUTTON)) moveOffset = 2;
+
+  player.currentFrame = baseFrame + moveOffset;
 
   // --- NEW: Combat Hazard Collision ---
   for (int i = 0; i < NUM_HAZARDS; i++) {
