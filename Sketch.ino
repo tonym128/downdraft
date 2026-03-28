@@ -36,10 +36,11 @@ float scrollSpeed = 0.5;
 
 // --- AUDIO & MUSIC VARIABLES ---
 uint8_t musicIndex = 0;
-// Slow, somber frequencies for each stage (Note, Rest, Note, Rest format)
-const uint16_t stage1Notes[] = { 165, 0, 196, 0, 165, 0, 147, 0 }; // E3, G3
-const uint16_t stage2Notes[] = { 147, 0, 175, 0, 147, 0, 131, 0 }; // D3, F3
-const uint16_t stage3Notes[] = { 131, 0, 156, 0, 131, 0, 110, 0 }; // C3, Eb3 (Dissonant)
+// 16-step "Fluffy" patterns (Notes in Hz)
+const uint16_t menuNotes[] = { 131, 196, 165, 196, 131, 196, 175, 196, 147, 220, 196, 220, 147, 220, 131, 165 }; // C3, G3, E3...
+const uint16_t stage1Notes[] = { 392, 330, 262, 330, 392, 330, 262, 392, 440, 349, 294, 349, 440, 349, 392, 494 }; 
+const uint16_t stage2Notes[] = { 523, 392, 330, 392, 523, 392, 330, 523, 587, 440, 349, 440, 587, 440, 494, 392 }; 
+const uint16_t stage3Notes[] = { 659, 523, 392, 523, 659, 523, 392, 659, 698, 587, 440, 587, 698, 587, 784, 659 }; 
 
 // --- VISUAL EFFECTS ---
 int8_t screenShake = 0;
@@ -119,18 +120,23 @@ void playSound(int effectId) {
 void updateMusic() {
   if (!musicOn) return;
   
-  // Every 60 frames (1 second), play the next note in the somber sequence
-  if (arduboy.everyXFrames(60)) {
-    if (!sound.playing()) { // Don't interrupt sound effects!
+  bool isMenu = (gameState == STATE_MENU || gameState == STATE_SETTINGS || gameState == STATE_HELP || gameState == STATE_SCORES || gameState == STATE_INTRO);
+  int tempo = isMenu ? 30 : 15;
+  int duration = isMenu ? 200 : 100;
+
+  // Play at tempo (30 frames for menu, 15 for game)
+  if (arduboy.everyXFrames(tempo)) {
+    if (!sound.playing()) {
       uint16_t freq = 0;
-      if (currentPhase == 1) freq = stage1Notes[musicIndex];
+      if (isMenu) freq = menuNotes[musicIndex];
+      else if (currentPhase == 1) freq = stage1Notes[musicIndex];
       else if (currentPhase == 2) freq = stage2Notes[musicIndex];
       else freq = stage3Notes[musicIndex];
       
-      if (freq > 0) sound.tone(freq, 800); // Play a long, echoing note
+      if (freq > 0) sound.tone(freq, duration);
     }
     musicIndex++;
-    if (musicIndex >= 8) musicIndex = 0; // Loop the sequence
+    if (musicIndex >= 16) musicIndex = 0;
   }
 }
 
@@ -150,6 +156,7 @@ void initGame() {
     else { platforms[i].x = random(10, 100); platforms[i].y = 80 + (i * 12); platforms[i].width = random(20, 36); }
     platforms[i].type = TYPE_SOFT; platforms[i].active = true;
   }
+  for (int i = 0; i < NUM_HAZARDS; i++) hazards[i].active = false;
   gameState = STATE_INTRO;      
 }
 
@@ -393,8 +400,8 @@ void updatePlayerPhysics() {
 // HELP SCREEN LOGIC
 // ==========================================
 void updateHelp() {
-  if (arduboy.justPressed(RIGHT_BUTTON) && helpPage < 3) helpPage++;
-  if (arduboy.justPressed(LEFT_BUTTON) && helpPage > 0) helpPage--;
+  if (arduboy.justPressed(RIGHT_BUTTON) && helpPage < 3) helpPage++; 
+  if (arduboy.justPressed(LEFT_BUTTON) && helpPage > 0) helpPage--; 
   if (arduboy.justPressed(B_BUTTON)) { gameState = STATE_MENU; helpPage = 0; }
 }
 
@@ -514,7 +521,8 @@ void loop() {
   if (!arduboy.nextFrame()) return;
   arduboy.pollButtons(); arduboy.clear();
 
-  if (gameState == STATE_MENU || gameState == STATE_SETTINGS || gameState == STATE_HELP) {
+  if (gameState == STATE_MENU || gameState == STATE_SETTINGS || gameState == STATE_HELP || gameState == STATE_SCORES) {
+    updateMusic(); // Play menu music!
     for (int i = 0; i < NUM_BG_CLOUDS; i++) {
       bgClouds[i].y -= bgClouds[i].speed;
       if (bgClouds[i].y < -10) { bgClouds[i].y = 64; bgClouds[i].x = random(40, 110); bgClouds[i].speed = random(1, 5) / 10.0; bgClouds[i].width = random(12, 28); }
@@ -524,8 +532,8 @@ void loop() {
   }
 
   if (gameState == STATE_MENU) {
-    if (arduboy.justPressed(UP_BUTTON) && menuSelection > 0) menuSelection--;
-    if (arduboy.justPressed(DOWN_BUTTON) && menuSelection < 3) menuSelection++;
+    if (arduboy.justPressed(UP_BUTTON) && menuSelection > 0) menuSelection--; 
+    if (arduboy.justPressed(DOWN_BUTTON) && menuSelection < 3) menuSelection++; 
     if (arduboy.justPressed(A_BUTTON)) { 
       if (menuSelection == 0) initGame(); 
       if (menuSelection == 1) gameState = STATE_SCORES; 
@@ -549,8 +557,8 @@ void loop() {
     if (arduboy.justPressed(B_BUTTON)) gameState = STATE_MENU;
   } 
   else if (gameState == STATE_SETTINGS) {
-    if (arduboy.justPressed(UP_BUTTON) && settingsSelection > 0) settingsSelection--;
-    if (arduboy.justPressed(DOWN_BUTTON) && settingsSelection < 2) settingsSelection++;
+    if (arduboy.justPressed(UP_BUTTON) && settingsSelection > 0) settingsSelection--; 
+    if (arduboy.justPressed(DOWN_BUTTON) && settingsSelection < 2) settingsSelection++; 
     if (arduboy.justPressed(A_BUTTON) || arduboy.justPressed(LEFT_BUTTON) || arduboy.justPressed(RIGHT_BUTTON)) {
       showResetMessage = false; 
       if (settingsSelection == 0) { musicOn = !musicOn; EEPROM.put(EEPROM_MUSIC, musicOn); }
@@ -586,7 +594,7 @@ void loop() {
   }
   else if (gameState == STATE_VICTORY) {
     arduboy.setCursor(15, 20); arduboy.print(F("!!!DOWNDRAFT!!!"));
-    arduboy.setCursor(35, 32); arduboy.print(F("Final Score: ")); arduboy.print(currentScore);
+    arduboy.setCursor(0, 32); arduboy.print(F("Final Score: ")); arduboy.print(currentScore);
     if (victoryTimer > 0) victoryTimer--;
     else {
       arduboy.setCursor(25, 48); arduboy.print(F("Press A/B key"));
