@@ -10,12 +10,14 @@ ArduboyTones sound(arduboy.audio.enabled);
 // GLOBAL VARIABLES & STRUCTS
 // ==========================================
 
-enum GameState { STATE_MENU, STATE_GAME, STATE_SCORES, STATE_SETTINGS, STATE_HELP };
+enum GameState { STATE_MENU, STATE_GAME, STATE_SCORES, STATE_SETTINGS, STATE_HELP, STATE_GAMEOVER, STATE_VICTORY };
 GameState gameState = STATE_MENU;
 
 int8_t menuSelection = 0;     
 int8_t settingsSelection = 0; 
 int8_t helpPage = 0; 
+uint8_t gameOverTimer = 0;
+uint8_t victoryTimer = 0;
 bool musicOn = true;
 bool soundOn = true;
 bool showResetMessage = false;
@@ -56,6 +58,8 @@ struct Player {
   bool hasSlowdown;
   bool hasBarrier;
   int respawnTimer;
+  bool isGrounded;
+  uint8_t currentFrame;
 };
 Player player;
 
@@ -147,7 +151,7 @@ void initGame() {
   gameState = STATE_GAME;      
 }
 
-void gameOver() { saveScore(currentScore); gameState = STATE_MENU; }
+void gameOver() { saveScore(currentScore); gameState = STATE_GAMEOVER; gameOverTimer = 60; }
 
 void playerDie() {
   playSound(4); // Hurt/Die sound
@@ -177,11 +181,17 @@ void spawnHazard(int index) {
 void updateLevel() {
   if (player.respawnTimer > 0) return; 
   float currentScrollSpeed = scrollSpeed;
-  if (player.hasSlowdown && player.y < 24) currentScrollSpeed *= 0.25; 
+  if (player.hasSlowdown && player.y < 21) currentScrollSpeed *= 0.25; 
   levelProgress += currentScrollSpeed;
   if (arduboy.everyXFrames(10)) currentScore++;
   if (levelProgress > 1000 && currentPhase == 1) { currentPhase = 2; scrollSpeed = 0.8; musicIndex = 0; } 
   else if (levelProgress > 2000 && currentPhase == 2) { currentPhase = 3; scrollSpeed = 1.2; musicIndex = 0; }
+  
+  if (levelProgress >= 4000) {
+    saveScore(currentScore);
+    gameState = STATE_VICTORY;
+    victoryTimer = 60;
+  }
 }
 
 void updateEntities() {
@@ -190,7 +200,7 @@ void updateEntities() {
   if (player.respawnTimer > 0) { player.respawnTimer--; return; } 
 
   float currentScrollSpeed = scrollSpeed;
-  if (player.hasSlowdown && player.y < 24) currentScrollSpeed *= 0.25;
+  if (player.hasSlowdown && player.y < 21) currentScrollSpeed *= 0.25;
   player.previousY = player.y; 
   
   for (int i = 0; i < NUM_PLATFORMS; i++) {
@@ -230,7 +240,7 @@ void updatePlayerPhysics() {
   if (player.respawnTimer > 0) return; 
 
   float currentScrollSpeed = scrollSpeed;
-  if (player.hasSlowdown && player.y < 24) currentScrollSpeed *= 0.25;
+  if (player.hasSlowdown && player.y < 21) currentScrollSpeed *= 0.25;
 
   player.energy += 0.015;
   if (player.energy > player.maxEnergy) player.energy = player.maxEnergy;
@@ -253,7 +263,7 @@ void updatePlayerPhysics() {
   player.y += player.yVelocity;
 
   // --- NEW: Track if the player is standing on a platform ---
-  bool grounded = false; 
+  player.isGrounded = false; 
 
   for (int i = 0; i < NUM_PLATFORMS; i++) {
     if (!platforms[i].active) continue;
@@ -265,10 +275,21 @@ void updatePlayerPhysics() {
         } 
         else { 
           player.y = platforms[i].y - 8; player.yVelocity = 0; player.y -= currentScrollSpeed; 
-          grounded = true; // Player is safely resting on a platform
+          player.isGrounded = true; // Player is safely resting on a platform
         }
       }
     }
+  }
+
+  // Update animation frame
+  if (player.isGrounded) {
+    player.currentFrame = 1; // Squashed
+  } else if (player.isPlummeting || player.yVelocity > 0.5) {
+    player.currentFrame = 2; // Falling
+  } else if (player.yVelocity < -0.5) {
+    player.currentFrame = 3; // Jumping
+  } else {
+    player.currentFrame = 0; // Neutral
   }
 
   // --- NEW: Combat Hazard Collision ---
@@ -297,7 +318,7 @@ void updatePlayerPhysics() {
 
   // --- NEW: Updated Top Screen Death ---
   // Only die if crushed by the ceiling while standing on a cloud, or if knocked WAY off screen by a glitch
-  if ((player.y < -8 && grounded) || player.y < -150) playerDie(); 
+  if ((player.y < -8 && player.isGrounded) || player.y < -150) playerDie(); 
   
   if (player.y > 56) {
     if (player.hasBarrier) { 
@@ -353,7 +374,7 @@ void drawHelp() {
 // ==========================================
 void drawGame() {
   arduboy.drawRect(0, 0, 4, 64);
-  float maxP = 3000.0; float dP = levelProgress > maxP ? maxP : levelProgress;
+  float maxP = 4000.0; float dP = levelProgress > maxP ? maxP : levelProgress;
   arduboy.fillRect(0, 0, 4, (dP / maxP) * 64);
   arduboy.drawLine(4, 21, 6, 21, WHITE); arduboy.drawLine(4, 42, 6, 42, WHITE);
 
@@ -405,7 +426,7 @@ void drawGame() {
     arduboy.drawLine(jumpX+5+sX, jumpY+drop+sY, jumpX+5+sX, jumpY+drop+3+sY);
   }
 
-  Sprites::drawSelfMasked((int)player.x + sX, (int)player.y + sY, playerSprite, 0);
+  Sprites::drawSelfMasked((int)player.x + sX, (int)player.y + sY, playerSprite, player.currentFrame);
 }
 
 // ==========================================
@@ -471,6 +492,24 @@ void loop() {
   }
   else if (gameState == STATE_HELP) {
     updateHelp(); drawHelp();
+  }
+  else if (gameState == STATE_GAMEOVER) {
+    arduboy.setCursor(35, 20); arduboy.print(F("GAME OVER"));
+    arduboy.setCursor(40, 32); arduboy.print(F("Score: ")); arduboy.print(currentScore);
+    if (gameOverTimer > 0) gameOverTimer--;
+    else {
+      arduboy.setCursor(25, 48); arduboy.print(F("Press A/B key"));
+      if (arduboy.justPressed(A_BUTTON) || arduboy.justPressed(B_BUTTON)) gameState = STATE_MENU;
+    }
+  }
+  else if (gameState == STATE_VICTORY) {
+    arduboy.setCursor(15, 20); arduboy.print(F("MISSION ACCOMPLISHED"));
+    arduboy.setCursor(35, 32); arduboy.print(F("Final Score: ")); arduboy.print(currentScore);
+    if (victoryTimer > 0) victoryTimer--;
+    else {
+      arduboy.setCursor(25, 48); arduboy.print(F("Press A/B key"));
+      if (arduboy.justPressed(A_BUTTON) || arduboy.justPressed(B_BUTTON)) gameState = STATE_MENU;
+    }
   }
   else if (gameState == STATE_GAME) {
     updateMusic(); // Call the music engine!
