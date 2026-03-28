@@ -10,7 +10,7 @@ ArduboyTones sound(arduboy.audio.enabled);
 // GLOBAL VARIABLES & STRUCTS
 // ==========================================
 
-enum GameState { STATE_MENU, STATE_GAME, STATE_SCORES, STATE_SETTINGS, STATE_HELP, STATE_GAMEOVER, STATE_VICTORY };
+enum GameState { STATE_MENU, STATE_GAME, STATE_SCORES, STATE_SETTINGS, STATE_HELP, STATE_GAMEOVER, STATE_VICTORY, STATE_INTRO };
 GameState gameState = STATE_MENU;
 
 int8_t menuSelection = 0;     
@@ -18,6 +18,7 @@ int8_t settingsSelection = 0;
 int8_t helpPage = 0; 
 uint8_t gameOverTimer = 0;
 uint8_t victoryTimer = 0;
+uint8_t introTimer = 0;
 bool musicOn = true;
 bool soundOn = true;
 bool showResetMessage = false;
@@ -137,18 +138,77 @@ void updateMusic() {
 // GAMEPLAY LOGIC
 // ==========================================
 void initGame() {
-  player.x = 60; player.y = 32; player.yVelocity = 0; player.isPlummeting = false; 
+  player.x = 60; player.y = -20; player.yVelocity = 0; player.isPlummeting = false; 
   player.energy = 2.0; player.maxEnergy = 2; player.lives = 0; player.hasSlowdown = false; player.hasBarrier = false; player.respawnTimer = 0;
+  player.isGrounded = false; player.currentFrame = 2; // Falling frame
   powerUp.active = false; currentScore = 0; levelProgress = 0; currentPhase = 1; scrollSpeed = 0.5;
   musicIndex = 0; // Reset music track
+  introTimer = 90; // 1.5 second intro
 
   for (int i = 0; i < NUM_PLATFORMS; i++) {
-    if (i == 0) { platforms[i].x = 50; platforms[i].y = 56; platforms[i].width = 28; } 
-    else { platforms[i].x = random(10, 100); platforms[i].y = 10 + (i * 12); platforms[i].width = random(20, 36); }
+    if (i == 0) { platforms[i].x = 50; platforms[i].y = 80; platforms[i].width = 28; } 
+    else { platforms[i].x = random(10, 100); platforms[i].y = 80 + (i * 12); platforms[i].width = random(20, 36); }
     platforms[i].type = TYPE_SOFT; platforms[i].active = true;
   }
-  for (int i = 0; i < NUM_HAZARDS; i++) hazards[i].active = false;
-  gameState = STATE_GAME;      
+  gameState = STATE_INTRO;      
+}
+
+void updateIntro() {
+  player.previousY = player.y;
+  
+  // Move player down to y=40 (below halfway)
+  if (!player.isGrounded) {
+    if (player.y < 40) player.y += 0.8; 
+  }
+
+  // Move ALL platforms up
+  for (int i = 0; i < NUM_PLATFORMS; i++) {
+    // Space them out starting from the bottom
+    float targetY = 40 + (i * 12);
+    if (platforms[i].y > targetY) platforms[i].y -= 1.2;
+    else platforms[i].y = targetY;
+  }
+  
+  // Collision check for intro
+  if (!player.isGrounded) {
+    if (player.x + 6 > platforms[0].x && player.x + 2 < platforms[0].x + platforms[0].width) {
+      if (player.previousY + 8 <= platforms[0].y + 2 && player.y + 8 >= platforms[0].y) {
+        player.y = platforms[0].y - 8;
+        player.isGrounded = true;
+      }
+    }
+  } else {
+    player.y = platforms[0].y - 8;
+  }
+  
+  if (player.isGrounded) player.currentFrame = 1; // Squashed
+  else player.currentFrame = 2; // Falling
+
+  if (introTimer > 0) introTimer--;
+  else gameState = STATE_GAME;
+}
+
+void drawIntro() {
+  drawGame(); // Draw the background/world
+  
+  // introTimer goes from 90 down to 0.
+  // We want to scroll from 0 to -60 as it goes from 90 down to 30.
+  int menuOffset = 0;
+  if (introTimer > 30) {
+    // 90 -> 0, 30 -> -60
+    menuOffset = (introTimer - 90); 
+  } else {
+    menuOffset = -60;
+  }
+
+  arduboy.fillRect(menuOffset, 0, 40, 64, BLACK); 
+  arduboy.setCursor(menuOffset + 12, 8);  arduboy.print(F("Start")); 
+  arduboy.setCursor(menuOffset + 12, 22); arduboy.print(F("Score")); 
+  arduboy.setCursor(menuOffset + 12, 36); arduboy.print(F("Sett"));
+  arduboy.setCursor(menuOffset + 12, 50); arduboy.print(F("Help"));
+  arduboy.setCursor(menuOffset + 2, 8 + (menuSelection * 14)); arduboy.print(F(">"));
+
+  arduboy.setCursor(45, 10); arduboy.print(F("READY?"));
 }
 
 void gameOver() { saveScore(currentScore); gameState = STATE_GAMEOVER; gameOverTimer = 60; }
@@ -397,11 +457,29 @@ void drawGame() {
   int sX = 0, sY = 0;
   if (screenShake > 0) { sX = random(-screenShake, screenShake + 1); sY = random(-screenShake, screenShake + 1); }
 
+  // Draw clouds in a single pass so that newer clouds (later in the loop) 
+  // correctly overlap older ones (both interiors and outlines).
   for (int i = 0; i < NUM_PLATFORMS; i++) {
     if (!platforms[i].active) continue;
-    if (platforms[i].type == TYPE_SOFT) arduboy.drawRoundRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 4, 2, WHITE);
-    else if (platforms[i].type == TYPE_HARD) arduboy.fillRoundRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 6, 2, WHITE);
-    else if (platforms[i].type == TYPE_SMOG) arduboy.fillRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 8, WHITE);
+    
+    if (platforms[i].type == TYPE_SOFT) {
+      arduboy.fillRoundRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 4, 2, BLACK);
+      arduboy.drawRoundRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 4, 2, WHITE);
+    }
+    else if (platforms[i].type == TYPE_HARD) {
+      // Hard clouds are solid white, they hide whatever is behind them
+      arduboy.fillRoundRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 6, 2, WHITE);
+    }
+    else if (platforms[i].type == TYPE_SMOG) {
+      arduboy.fillRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 8, BLACK);
+      arduboy.drawRect(platforms[i].x + sX, platforms[i].y + sY, platforms[i].width, 8, WHITE);
+      // Dithered look for smog
+      for (int dx = 0; dx < platforms[i].width; dx += 2) {
+        for (int dy = 0; dy < 8; dy += 2) {
+          arduboy.drawPixel(platforms[i].x + sX + dx + (dy % 4 == 0 ? 0 : 1), platforms[i].y + sY + dy, WHITE);
+        }
+      }
+    }
   }
 
   for (int i = 0; i < NUM_HAZARDS; i++) {
@@ -440,6 +518,7 @@ void loop() {
     for (int i = 0; i < NUM_BG_CLOUDS; i++) {
       bgClouds[i].y -= bgClouds[i].speed;
       if (bgClouds[i].y < -10) { bgClouds[i].y = 64; bgClouds[i].x = random(40, 110); bgClouds[i].speed = random(1, 5) / 10.0; bgClouds[i].width = random(12, 28); }
+      arduboy.fillRoundRect(bgClouds[i].x, bgClouds[i].y, bgClouds[i].width, 8, 3, BLACK);
       arduboy.drawRoundRect(bgClouds[i].x, bgClouds[i].y, bgClouds[i].width, 8, 3, WHITE);
     }
   }
@@ -492,6 +571,9 @@ void loop() {
   }
   else if (gameState == STATE_HELP) {
     updateHelp(); drawHelp();
+  }
+  else if (gameState == STATE_INTRO) {
+    updateIntro(); drawIntro();
   }
   else if (gameState == STATE_GAMEOVER) {
     arduboy.setCursor(35, 20); arduboy.print(F("GAME OVER"));
