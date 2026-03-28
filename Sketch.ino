@@ -585,7 +585,7 @@ void loop() {
     }
   }
   else if (gameState == STATE_VICTORY) {
-    arduboy.setCursor(15, 20); arduboy.print(F("MISSION ACCOMPLISHED"));
+    arduboy.setCursor(15, 20); arduboy.print(F("!!!DOWNDRAFT!!!"));
     arduboy.setCursor(35, 32); arduboy.print(F("Final Score: ")); arduboy.print(currentScore);
     if (victoryTimer > 0) victoryTimer--;
     else {
