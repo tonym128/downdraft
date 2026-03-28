@@ -44,17 +44,7 @@ int8_t jumpTimer = 0;
 float jumpX = 0;
 float jumpY = 0;
 
-// --- SPRITES ---
-const uint8_t PROGMEM playerSprite[] = { 0x18, 0x3C, 0x7E, 0xFF, 0xFF, 0xFF, 0x7E, 0x3C };
-const uint8_t PROGMEM birdSprite[] = { 0x18, 0x04, 0x02, 0x01, 0x01, 0x02, 0x04, 0x18 };
-const uint8_t PROGMEM planeSprite[] = { 0x00, 0x40, 0x60, 0x70, 0x7C, 0x7F, 0x7F, 0x7F, 0x7F, 0x3F, 0x1F, 0x0F, 0x07, 0x03, 0x01, 0x00 };
-
-const uint8_t PROGMEM heartSprite[] = { 0x1C, 0x3E, 0x7E, 0xFC, 0xFC, 0x7E, 0x3E, 0x1C }; 
-const uint8_t PROGMEM jumpPowerSprite[] = { 0x3C, 0x42, 0x99, 0x99, 0x99, 0x99, 0x42, 0x3C }; 
-const uint8_t PROGMEM pausePowerSprite[] = { 0x3C, 0x42, 0x66, 0x66, 0x66, 0x66, 0x42, 0x3C }; 
-const uint8_t PROGMEM barrierPowerSprite[] = { 0x00, 0x7E, 0x42, 0x42, 0x42, 0x42, 0x7E, 0x00 }; 
-
-;// --- PLAYER ---
+// --- PLAYER ---
 struct Player {
   float x, y;
   float previousY;
@@ -345,14 +335,14 @@ void drawHelp() {
     arduboy.fillRoundRect(0, 30, 20, 8, 2, WHITE); arduboy.setCursor(24, 30); arduboy.print(F("Hard (Safe)"));
     arduboy.fillRect(0, 44, 20, 8, WHITE); arduboy.setCursor(24, 44); arduboy.print(F("Smog (Phase 3+)"));
   } else if (helpPage == 2) {
-    arduboy.drawBitmap(6, 16, birdSprite, 8, 8, WHITE); arduboy.setCursor(24, 16); arduboy.print(F("Bird (Dodge!)"));
-    arduboy.drawBitmap(2, 32, planeSprite, 16, 8, WHITE); arduboy.setCursor(24, 32); arduboy.print(F("Plane (Fast!)"));
+    Sprites::drawSelfMasked(6, 16, birdSprite, 0); arduboy.setCursor(24, 16); arduboy.print(F("Bird (Dodge!)"));
+    Sprites::drawSelfMasked(2, 32, planeSprite, 0); arduboy.setCursor(24, 32); arduboy.print(F("Plane (Fast!)"));
     arduboy.setCursor(0, 48); arduboy.print(F("Touching = Instant KO"));
   } else if (helpPage == 3) {
-    arduboy.drawBitmap(0, 14, jumpPowerSprite, 8, 8, WHITE); arduboy.setCursor(12, 14); arduboy.print(F("+ Max Energy"));
-    arduboy.drawBitmap(0, 26, heartSprite, 8, 8, WHITE); arduboy.setCursor(12, 26); arduboy.print(F("+ 1 Extra Life"));
-    arduboy.drawBitmap(0, 38, pausePowerSprite, 8, 8, WHITE); arduboy.setCursor(12, 38); arduboy.print(F("Top Screen Slowdown"));
-    arduboy.drawBitmap(0, 50, barrierPowerSprite, 8, 8, WHITE); arduboy.setCursor(12, 50); arduboy.print(F("Bottom Floor Bounce"));
+    Sprites::drawSelfMasked(0, 14, jumpPowerSprite, 0); arduboy.setCursor(12, 14); arduboy.print(F("+ Max Energy"));
+    Sprites::drawSelfMasked(0, 26, heartSprite, 0); arduboy.setCursor(12, 26); arduboy.print(F("+ 1 Extra Life"));
+    Sprites::drawSelfMasked(0, 38, pausePowerSprite, 0); arduboy.setCursor(12, 38); arduboy.print(F("Top Screen Slowdown"));
+    Sprites::drawSelfMasked(0, 50, barrierPowerSprite, 0); arduboy.setCursor(12, 50); arduboy.print(F("Bottom Floor Bounce"));
   }
   arduboy.setCursor(102, 0); arduboy.print(helpPage + 1); arduboy.print(F("/4"));
   arduboy.setCursor(72, 56); arduboy.print(F("[B] Back"));
@@ -374,8 +364,8 @@ void drawGame() {
     else arduboy.drawCircle(10 + i * 6, 4, 2, WHITE);
   }
 
-  for(int i = 0; i < player.lives; i++) arduboy.drawBitmap(10 + i * 10, 10, heartSprite, 8, 8, WHITE);
-  if (player.hasSlowdown) arduboy.drawBitmap(88, 2, pausePowerSprite, 8, 8, WHITE);
+  for(int i = 0; i < player.lives; i++) Sprites::drawSelfMasked(10 + i * 10, 10, heartSprite, 0);
+  if (player.hasSlowdown) Sprites::drawSelfMasked(88, 2, pausePowerSprite, 0);
   if (player.hasBarrier) { for (int i = 0; i < 128; i += 4) arduboy.drawLine(i, 63, i+2, 63, WHITE); }
 
   if (player.respawnTimer > 0) {
@@ -395,13 +385,13 @@ void drawGame() {
 
   for (int i = 0; i < NUM_HAZARDS; i++) {
     if (!hazards[i].active) continue;
-    if (hazards[i].type == TYPE_BIRD) arduboy.drawBitmap((int)hazards[i].x + sX, (int)hazards[i].y + sY, birdSprite, 8, 8, WHITE);
-    else arduboy.drawBitmap((int)hazards[i].x + sX, (int)hazards[i].y + sY, planeSprite, 16, 8, WHITE);
+    if (hazards[i].type == TYPE_BIRD) Sprites::drawSelfMasked((int)hazards[i].x + sX, (int)hazards[i].y + sY, birdSprite, 0);
+    else Sprites::drawSelfMasked((int)hazards[i].x + sX, (int)hazards[i].y + sY, planeSprite, 0);
   }
 
   if (powerUp.active) {
     uint8_t const *sprite = (powerUp.type == 0) ? jumpPowerSprite : (powerUp.type == 1) ? heartSprite : (powerUp.type == 2) ? pausePowerSprite : barrierPowerSprite;
-    arduboy.drawBitmap((int)powerUp.x + sX, (int)powerUp.y + sY, sprite, 8, 8, WHITE);
+    Sprites::drawSelfMasked((int)powerUp.x + sX, (int)powerUp.y + sY, sprite, 0);
   }
 
   if (player.isPlummeting) {
@@ -415,7 +405,7 @@ void drawGame() {
     arduboy.drawLine(jumpX+5+sX, jumpY+drop+sY, jumpX+5+sX, jumpY+drop+3+sY);
   }
 
-  arduboy.drawBitmap((int)player.x + sX, (int)player.y + sY, playerSprite, 8, 8, WHITE);
+  Sprites::drawSelfMasked((int)player.x + sX, (int)player.y + sY, playerSprite, 0);
 }
 
 // ==========================================
