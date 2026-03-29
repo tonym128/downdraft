@@ -301,12 +301,17 @@ void drawLanding() {
   
   if (landingTimer > 100) {
     if (landingTimer < 180) {
-      Sprites::drawSelfMasked(60, groundY - 8, flowerBud, 0);
-      // Guide player to the bud
+      // Draw Stalk
+      arduboy.drawLine(64, groundY - 6, 64, groundY, WHITE);
+      Sprites::drawSelfMasked(60, groundY - 14, flowerBud, 0);
+      
+      // Guide player to the bud (aim slightly higher to land on top)
       player.x += (60 - player.x) * 0.1;
-      player.y += (groundY - 12 - player.y) * 0.1;
+      player.y += (groundY - 18 - player.y) * 0.1;
     } else {
-      Sprites::drawSelfMasked(56, groundY - 16, flowerBloom, 0);
+      // Draw Stalk
+      arduboy.drawLine(64, groundY - 8, 64, groundY, WHITE);
+      Sprites::drawSelfMasked(56, groundY - 24, flowerBloom, 0);
       // Drop has soaked in - don't draw it
     }
   }
