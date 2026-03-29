@@ -592,7 +592,7 @@ void loop() {
   }
   else if (gameState == STATE_GAMEOVER) {
     arduboy.setCursor(35, 20); arduboy.print(F("GAME OVER"));
-    arduboy.setCursor(40, 32); arduboy.print(F("Score: ")); arduboy.print(currentScore);
+    arduboy.setCursor(30, 32); arduboy.print(F("Score: ")); arduboy.print(currentScore);
     if (gameOverTimer > 0) gameOverTimer--;
     else {
       arduboy.setCursor(25, 48); arduboy.print(F("Press A/B key"));
@@ -600,7 +600,7 @@ void loop() {
     }
   }
   else if (gameState == STATE_VICTORY) {
-    arduboy.setCursor(15, 20); arduboy.print(F("!!!DOWNDRAFT!!!"));
+    arduboy.setCursor(10, 20); arduboy.print(F("!!! DOWNDRAFT !!!"));
     arduboy.setCursor(0, 32); arduboy.print(F("Final Score: ")); arduboy.print(currentScore);
     if (victoryTimer > 0) victoryTimer--;
     else {
