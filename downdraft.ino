@@ -10,7 +10,7 @@ ArduboyTones sound(arduboy.audio.enabled);
 // GLOBAL VARIABLES & STRUCTS
 // ==========================================
 
-enum GameState { STATE_MENU, STATE_GAME, STATE_SCORES, STATE_SETTINGS, STATE_HELP, STATE_GAMEOVER, STATE_VICTORY, STATE_INTRO };
+enum GameState { STATE_MENU, STATE_GAME, STATE_SCORES, STATE_SETTINGS, STATE_HELP, STATE_GAMEOVER, STATE_VICTORY, STATE_INTRO, STATE_LANDING };
 GameState gameState = STATE_MENU;
 
 int8_t menuSelection = 0;     
@@ -19,6 +19,7 @@ int8_t helpPage = 0;
 uint8_t gameOverTimer = 0;
 uint8_t victoryTimer = 0;
 uint8_t introTimer = 0;
+uint8_t landingTimer = 0;
 bool musicOn = true;
 bool soundOn = true;
 bool showResetMessage = false;
@@ -255,10 +256,66 @@ void updateLevel() {
   else if (levelProgress > 2000 && currentPhase == 2) { currentPhase = 3; scrollSpeed = 1.2; musicIndex = 0; }
   
   if (levelProgress >= 4000) {
+    gameState = STATE_LANDING;
+    landingTimer = 0;
+    player.yVelocity = 0;
+    player.isPlummeting = false;
+    for (int i=0; i<NUM_HAZARDS; i++) hazards[i].active = false;
+  }
+}
+
+void updateLanding() {
+  landingTimer++;
+  
+  // 1. Clear hazards and powerups
+  for (int i=0; i<NUM_HAZARDS; i++) hazards[i].active = false;
+  powerUp.active = false;
+  
+  // 2. Slow down player and scroll speed
+  if (landingTimer < 60) {
+    player.y += (32 - player.y) * 0.05; // Center player slowly
+    for (int i=0; i<NUM_PLATFORMS; i++) platforms[i].y -= 0.5;
+  } 
+  else if (landingTimer < 150) {
+    // Bring up the ground
+    // We want the flower at y=48 (bottom is 64)
+  }
+
+  // Final transition to victory screen after some time
+  if (landingTimer > 250) {
     saveScore(currentScore);
     gameState = STATE_VICTORY;
     victoryTimer = 60;
   }
+}
+
+void drawLanding() {
+  // Clear sky
+  arduboy.clear();
+  
+  // Draw Grass and Flower
+  int groundY = 160 - landingTimer; // Ground rises up
+  if (groundY < 56) groundY = 56;
+  
+  for (int i=0; i<128; i+=16) Sprites::drawOverwrite(i, groundY, grassTile, 0);
+  
+  if (landingTimer > 100) {
+    if (landingTimer < 180) {
+      Sprites::drawSelfMasked(60, groundY - 8, flowerBud, 0);
+      // Guide player to the bud
+      player.x += (60 - player.x) * 0.1;
+      player.y += (groundY - 12 - player.y) * 0.1;
+    } else {
+      Sprites::drawSelfMasked(56, groundY - 16, flowerBloom, 0);
+      // Drop has soaked in - don't draw it
+    }
+  }
+
+  if (landingTimer < 180) {
+    Sprites::drawSelfMasked((int)player.x, (int)player.y, playerSprite, player.currentFrame);
+  }
+  
+  if (landingTimer == 180) playSound(3); // Victory sound
 }
 
 void updateEntities() {
@@ -607,6 +664,9 @@ void loop() {
       arduboy.setCursor(25, 48); arduboy.print(F("Press A/B key"));
       if (arduboy.justPressed(A_BUTTON) || arduboy.justPressed(B_BUTTON)) gameState = STATE_MENU;
     }
+  }
+  else if (gameState == STATE_LANDING) {
+    updateLanding(); drawLanding();
   }
   else if (gameState == STATE_GAME) {
     updateMusic(); // Call the music engine!
